@@ -265,4 +265,12 @@ s4 = surface(xg, yg, sinc3; title = "surface", colorbar = false)
 panel = plot(s1, s2, s3, s4; layout = (2, 2), title = "Mixed panel", size = (1000, 750))
 savefig(panel, joinpath(outdir, "mixed_panel.svg"))
 
+# 30. Tooltips (open the SVG in a browser): coordinates, none for one series, custom text
+h1 = bar(["a", "b", "c"], [3 5; 4 2; 6 1]; bar_position = :stack, label = ["first" "second"])
+h2 = plot(x, sin.(x); marker = :circle, ms = 2, label = "sin(x)", title = "two curves with, one without")
+plot!(h2, x, cos.(x); label = "cos(x)")
+plot!(h2, x, 0.5 .* sin.(2 .* x); ls = :dash, color = :gray, label = "no tooltips", hover = false)
+h3 = scatter([2.2, 8.9, 0.6], [0.8, 1.4, 3.6]; title = "custom text", hover = ["Paris", "Rome", "Oslo"])
+savefig(plot(h1, h2, h3; layout = (1, 3)), joinpath(outdir, "hover.svg"))
+
 println("SVGs written to ", outdir)

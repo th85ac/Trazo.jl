@@ -297,3 +297,73 @@ end
     @test_logs (:warn,) plot(1:3, [1, 2, 3]; framestyle = :box)
     @test_throws ErrorException savefig(plot(1:2, [1, 2]), tempname() * ".png")
 end
+
+@testset "hover" begin
+    layer(svg) = [m[1] for m in eachmatch(r"data-series='([^']*)'", svg)]
+
+    # On by default; opt out per figure or for the session
+    fig = plot([1, 2, 3], [0.5, NaN, 1.5]; label = "a's \"<b>\"")
+    svg = svgstring(fig)
+    @test occursin("onmousemove=", svg) && !occursin("<script", svg)
+    data = only(layer(svg))
+    @test occursin("(1, 0.5)\"]", data) && occursin("(3, 1.5)\"]", data)
+    @test !occursin("NaN", data)
+    @test occursin("a&#39;s \\\"&lt;b>\\\"", data)
+    @test showable("text/html", fig)
+    plot!(fig; hover = false)
+    @test !occursin("hover", svgstring(fig)) && !occursin("onmouse", svgstring(fig))
+    @test !showable("text/html", fig) && showable("image/svg+xml", fig)
+    Trazo.HOVER[] = false
+    @test !showable("text/html", plot(1:2, 1:2))
+    @test showable("text/html", plot(1:2, 1:2; hover = true))
+    @test showable("text/html", plot!(plot(1:2, 1:2); hover = true))
+    Trazo.HOVER[] = true
+
+    # Points outside the axis limits are left out
+    @test !occursin("(9, 9)", only(layer(svgstring(plot(1:9, 1:9; xlims = (0, 5))))))
+
+    # Stacked bars report the segment, dodged and horizontal bars their category
+    data = only(layer(svgstring(bar(["p", "q"], [1 2; 3 4]; bar_position = :stack))))
+    @test occursin("(q, 4)", data) && !occursin("7)", data)
+    @test occursin("(q, 4)", only(layer(svgstring(bar(["p", "q"], [1 2; 3 4]; bar_position = :dodge)))))
+    @test occursin("(3, q)", only(layer(svgstring(bar(["p", "q"], [1, 3]; orientation = :horizontal)))))
+
+    # Number text: resolution follows the axis range
+    @test Trazo.hover_text(1234567.0, (0.0, 2e6), :identity, nothing) == "1234567"
+    @test Trazo.hover_text(0.1 + 0.2, (0.0, 1.0), :identity, nothing) == "0.3"
+    @test Trazo.hover_text(1.5e-7, (-5.0, 5.0), :log10, nothing) == "1.5e−7"
+
+    # Twin axis, polar, one layer per panel, nothing in 3D
+    fig = plot(1:2, [1, 2])
+    plot!(twinx(fig), 1:2, [100, 300])
+    @test occursin("(2, 300)", only(layer(svgstring(fig))))
+    @test occursin("(90°, 2)", only(layer(svgstring(polar([0, π / 2], [1, 2])))))
+    g = plot(plot(1:2, 1:2), plot(1:2, 1:2; hover = false), plot(1:2, 1:2))
+    @test length(layer(svgstring(g))) == 2 && showable("text/html", g)
+    @test !occursin("hover", svgstring(surface(1:3, 1:3, rand(3, 3))))
+
+    # Per series: off for one series only, and off for the whole figure
+    fig = plot(1:2, 1:2; label = "data")
+    plot!(fig, 1:2, 2:3; label = "fit", hover = false)
+    data = only(layer(svgstring(fig)))
+    @test occursin("data", data) && !occursin("fit", data)
+    data = only(layer(svgstring(plot(1:2, [1 2; 3 4]; label = ["p" "q"], hover = [false true]))))
+    @test !occursin("\"p\"", data) && occursin("\"q\"", data)
+    fig = plot(1:2, 1:2; hover = false)
+    plot!(twinx(fig), 1:2, 3:4)
+    @test occursin("(2, 4)", only(layer(svgstring(fig))))
+    @test isempty(layer(svgstring(plot!(fig; hover = false))))
+
+    # Custom text, with the coordinates where there is none
+    texts(args...; kw...) = [m[1] for m in eachmatch(r",\"([^\"]*)\"[,\]]", only(layer(svgstring(scatter(args...; kw...)))))]
+    @test texts(1:3, 1:3; hover = ["a, b", nothing, "c\nd"]) == ["a, b", "(2, 2)", "c\\nd"]
+    @test texts(1:2, 1:2; hover = "all") == ["all", "all"]
+    @test texts(1:3, [1, NaN, 3]; hover = ["a", "b", "c"]) == ["a", "c"]       # stays aligned
+    @test texts(1:2, [1 2; 3 4]; hover = ["a", "b"]) == ["a", "b", "a", "b"]
+    @test texts(1:2, [1 2; 3 4]; hover = ["a" "c"; "b" "d"]) == ["a", "b", "c", "d"]
+    @test texts(1:2, [[1, 2], [3, 4]]; hover = [["a", "b"], ["c", "d"]]) == ["a", "b", "c", "d"]
+    @test texts(1:4, 1:4; group = [1, 2, 1, 2], hover = ["a", "b", "c", "d"]) == ["a", "c", "b", "d"]
+    @test occursin("\"top\"", only(layer(svgstring(bar(["p", "q"], [1, 2]; hover = ["top", "low"])))))
+    @test occursin("\"east\"", only(layer(svgstring(polar([0, 1], [1, 2]; hover = ["east", "x"])))))
+    @test_throws DimensionMismatch scatter(1:3, 1:3; hover = ["a", "b"])
+end

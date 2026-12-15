@@ -47,6 +47,7 @@ mutable struct Series
     groups::Vector{Vector{Float64}}  # boxplot / violin: one data vector per group
     u::Vector{Float64}      # quiver: arrow components
     v::Vector{Float64}
+    hover::Union{Nothing,Bool,Vector{String}}  # tooltips: as the figure, on/off, or text per point
 end
 
 # Series with default attributes
@@ -56,7 +57,7 @@ function Series(kind::Symbol, x::Vector{Float64}, y::Vector{Float64})
                   isscatter ? :circle : :none, isscatter ? 4.0 : 3.0, 1.0, NaN,
                   Float64[], zeros(0, 0), :none, false, Float64[], Float64[], Float64[],
                   NaN, Float64[], Float64[], Float64[],
-                  Vector{Float64}[], Float64[], Float64[])
+                  Vector{Float64}[], Float64[], Float64[], nothing)
 end
 
 is3d(s::Series) = !isempty(s.z) || s.kind === :surface || s.kind === :wireframe
@@ -103,12 +104,13 @@ mutable struct Figure
     yticks::Union{Nothing,Tuple{Vector{Float64},Vector{String}}}
     aspect::Float64                              # y/x pixels per data unit; NaN = free
     xrotation::Float64                           # x tick label rotation in degrees
+    hover::Union{Nothing,Bool}                   # tooltips; nothing = session default (see hover.jl)
 end
 
 Figure() = Figure(Series[], "", "", "", nothing, nothing, nothing,
                   :best, true, 600, 400, 12.0, "", nothing, (-60.0, 30.0),
                   nothing, :identity, :identity, :auto, nothing, Annotation[],
-                  false, nothing, nothing, nothing, nothing, NaN, 0.0)
+                  false, nothing, nothing, nothing, nothing, NaN, 0.0, nothing)
 
 Base.show(io::IO, fig::Figure) =
     print(io, "Trazo.Figure(", length(fig.series), " series, ",

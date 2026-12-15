@@ -55,7 +55,7 @@ canonical(k::Symbol) = get(SERIES_ALIASES, k, get(FIGURE_ALIASES, k, k))
 normkw(kw) = Dict{Symbol,Any}(canonical(k) => v for (k, v) in kw)
 
 # Series keywords whose array values are data (one value per point), not one value per series
-const DATA_KEYS = (:fillrange, :ribbon, :yerror, :xerror, :yerr, :xerr, :levels)
+const DATA_KEYS = (:fillrange, :ribbon, :yerror, :xerror, :yerr, :xerr, :levels, :hover)
 
 tofloat(v) = Float64[(a === missing || a === nothing) ? NaN : Float64(a) for a in v]
 
@@ -73,6 +73,19 @@ function per_point(v, n::Int, name::String)
     v isa Number && return fill(Float64(v), n)
     w = tofloat(v)
     length(w) == n || throw(DimensionMismatch("Trazo: `$name` has $(length(w)) values, expected $n"))
+    return w
+end
+
+# Tooltip specification: nothing (default), true, false/:none, or text: one string for all
+# points or one per point ("" or nothing shows the coordinates of that point)
+function tohover(v, n::Int)
+    v isa AbstractArray || (v = [v])
+    all(a -> a === nothing, v) && return nothing
+    all(a -> a === false || a === :none, v) && return false
+    all(a -> a === true, v) && return true
+    w = [a === nothing || a === missing ? "" : string(a) for a in vec(v)]
+    length(w) == 1 && return fill(w[1], n)
+    length(w) == n || throw(DimensionMismatch("Trazo: `hover` has $(length(w)) values, expected $n"))
     return w
 end
 
@@ -245,6 +258,9 @@ function make_series(kind::Symbol, x, y; kw...)
             yerror = v
         elseif k === :xerror
             xerror = v
+        elseif k === :hover
+            # Other kinds have no tooltips, so any text for them is ignored
+            kind in HOVER_KINDS && (s.hover = tohover(v, length(s.y)))
         elseif k in (:levels, :bar_position, :seriestype, :group)
             # handled by contour / addseries!
         else
@@ -283,6 +299,7 @@ end
 # (label = ["a" "b"]) or a vector gives one value per series; for data keywords
 # (ribbon, yerror, ...) a matrix gives one column per series and a vector is shared.
 function pick(k::Symbol, v, j::Int)
+    k === :hover && isvecvec(v) && return v[j]
     if k in DATA_KEYS
         return v isa AbstractMatrix ? v[:, j] : v
     end
@@ -337,6 +354,8 @@ function addseries!(fig::Figure, kind::Symbol, x, y; kw...)
             idx = findall(==(gv), g)
             kwg = copy(kwd)
             kwg[:label] = string(gv)
+            h = get(kwg, :hover, nothing)
+            h isa AbstractVector && length(h) == length(g) && (kwg[:hover] = h[idx])
             addseries!(fig, kind, xs[idx], ys[idx]; kwg...)
         end
         return fig
@@ -446,10 +465,15 @@ end
     plot!(; kw...)
 
 Change figure attributes (`title`, `xlabel`, `xlims`, `legend`, ...) without adding data.
+`hover = false` turns tooltips off for every series; `nothing` goes back to the default.
 """
 function plot!(fig::Figure; kw...)
-    for (k, _) in kw
-        canonical(k) in FIGURE_KEYS || warn_ignored(k)
+    for (k, v) in kw
+        if k === :hover
+            fig.hover = v === nothing ? nothing : !(v === false || v === :none)
+        else
+            canonical(k) in FIGURE_KEYS || warn_ignored(k)
+        end
     end
     apply_figure_kw!(fig; kw...)
     CURRENT[] = fig
@@ -1012,3 +1036,9 @@ savefig(path::AbstractString) = savefig(current(), path)
 
 # Inline display in VS Code, Pluto, Jupyter, etc.
 Base.show(io::IO, ::MIME"image/svg+xml", fig::Union{Figure,PlotGrid}) = render(io, fig)
+
+# Notebooks show an SVG output as an image, where tooltips cannot work, but prefer HTML
+# when there is any: offer the same SVG as HTML if the figure has tooltips
+Base.show(io::IO, ::MIME"text/html", fig::Union{Figure,PlotGrid}) = render(io, fig)
+Base.showable(::MIME"text/html", fig::Figure) = hashover(fig.parent === nothing ? fig : fig.parent)
+Base.showable(::MIME"text/html", g::PlotGrid) = any(hashover, g.figs)

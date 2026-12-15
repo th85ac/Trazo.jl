@@ -289,27 +289,31 @@ marker_group_open(io::IO, c::String, alpha::Float64) =
 # ---------------------------------------------------------------- series drawing
 # box = (px0, px1, py0, py1): plot area in pixels; clims: colormap limits
 
-function draw_bars(io::IO, s::Series, c::String, sx, sy, box)
+# Pixel rectangle (x0, x1, y0, y1) of bar i, or nothing if it cannot be drawn
+function bar_rect(s::Series, i::Int, sx, sy, box, w::Float64 = barwidth(s))
     px0, px1, py0, py1 = box
+    p, v = s.x[i], s.y[i]
+    (isfinite(p) && isfinite(v)) || return nothing
+    b = isempty(s.base) ? 0.0 : s.base[i]
+    if s.horizontal
+        Xv, Xb = sx(v), sx(b)
+        isfinite(Xb) || (Xb = px0 - 1)              # zero baseline on a log axis
+        isfinite(Xv) || return nothing
+        return (minmax(Xv, Xb)..., minmax(sy(p + w / 2), sy(p - w / 2))...)
+    end
+    Yv, Yb = sy(v), sy(b)
+    isfinite(Yb) || (Yb = py1 + 1)
+    isfinite(Yv) || return nothing
+    return (minmax(sx(p - w / 2), sx(p + w / 2))..., minmax(Yv, Yb)...)
+end
+
+function draw_bars(io::IO, s::Series, c::String, sx, sy, box)
     w = barwidth(s)
     print(io, "<g fill=\"$c\" fill-opacity=\"$(f2(s.alpha))\" stroke=\"white\" stroke-width=\"0.5\">")
     for i in eachindex(s.x)
-        p, v = s.x[i], s.y[i]
-        (isfinite(p) && isfinite(v)) || continue
-        b = isempty(s.base) ? 0.0 : s.base[i]
-        if s.horizontal
-            Xv, Xb = sx(v), sx(b)
-            isfinite(Xb) || (Xb = px0 - 1)          # zero baseline on a log axis
-            isfinite(Xv) || continue
-            xa, xc = minmax(Xv, Xb)
-            ya, yc = minmax(sy(p + w / 2), sy(p - w / 2))
-        else
-            Yv, Yb = sy(v), sy(b)
-            isfinite(Yb) || (Yb = py1 + 1)
-            isfinite(Yv) || continue
-            ya, yc = minmax(Yv, Yb)
-            xa, xc = minmax(sx(p - w / 2), sx(p + w / 2))
-        end
+        r = bar_rect(s, i, sx, sy, box, w)
+        r === nothing && continue
+        xa, xc, ya, yc = r
         print(io, "<rect x=\"$(f2(xa))\" y=\"$(f2(ya))\" width=\"$(f2(xc - xa))\" height=\"$(f2(yc - ya))\"/>")
     end
     println(io, "</g>")
@@ -763,10 +767,10 @@ end
 
 # ---------------------------------------------------------------- figure
 
-svg_open(io::IO, W::Real, H::Real, fs::Real) =
+svg_open(io::IO, W::Real, H::Real, fs::Real, attrs::String) =
     println(io, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$(f2(W))\" height=\"$(f2(H))\" ",
             "viewBox=\"0 0 $(f2(W)) $(f2(H))\" font-family=\"Helvetica, Arial, sans-serif\" ",
-            "font-size=\"$(f2(fs))\" fill=\"#222222\">")
+            "font-size=\"$(f2(fs))\" fill=\"#222222\"", attrs, ">")
 
 # Draw a figure's content (everything inside <svg>) in a W × H area at the origin
 function render_body(io::IO, fig::Figure, W::Real, H::Real)
@@ -787,7 +791,7 @@ Write `fig` as a standalone SVG document to `io`. A twin axis renders its parent
 """
 function render(io::IO, fig::Figure)
     fig.parent === nothing || return render(io, fig.parent)
-    svg_open(io, fig.width, fig.height, fig.fontsize)
+    svg_open(io, fig.width, fig.height, fig.fontsize, hover_attrs((fig,)))
     render_body(io, fig, fig.width, fig.height)
     println(io, "</svg>")
     return nothing
@@ -795,7 +799,7 @@ end
 
 function render(io::IO, g::PlotGrid)
     W, H, fs = g.width, g.height, g.fontsize
-    svg_open(io, W, H, fs)
+    svg_open(io, W, H, fs, hover_attrs(g.figs))
     println(io, "<rect width=\"$(f2(W))\" height=\"$(f2(H))\" fill=\"white\"/>")
     top = isempty(g.title) ? 0.0 : 1.6fs + 12
     if !isempty(g.title)
@@ -1022,6 +1026,19 @@ function render2d_body(io::IO, fig::Figure, W::Real, H::Real)
         println(io, "<text transform=\"translate($(f2(px0 - tick - gap - ylw - 4 - 0.3fs)),$(f2((py0 + py1) / 2))) rotate(-90)\" ",
                 "text-anchor=\"middle\">", xmlesc(fig.ylabel), "</text>")
     end
+
+    # --- tooltips ---
+    xtext(v) = hover_text(v, (xlo, xhi), fig.xscale, fig.xticklabels)
+    ytext(v) = hover_text(v, (ylo, yhi), fig.yscale, fig.yticklabels)
+    y2text(v) = hover_text(v, (y2lo, y2hi), hastwin ? tw.yscale : :identity, nothing)
+    layer = String[]
+    for (i, s) in enumerate(allseries)
+        primary = i <= nprimary
+        hovers(primary ? fig : tw, s) || continue
+        points = hover_points(s, sx, primary ? sy : sy2, box, xtext, primary ? ytext : y2text)
+        push!(layer, hover_series(s, colors[i], points))
+    end
+    draw_hover(io, layer, W, H)
     return nothing
 end
 
@@ -1128,5 +1145,20 @@ function render_polar_body(io::IO, fig::Figure, W::Real, H::Real)
         println(io, "<text x=\"$(f2(cx))\" y=\"$(f2(8 + 1.25fs))\" text-anchor=\"middle\" ",
                 "font-size=\"$(f2(1.25fs))\" font-weight=\"bold\">", xmlesc(fig.title), "</text>")
     end
+
+    # --- tooltips (angle in degrees, like the axis labels) ---
+    layer = String[]
+    for (s, c) in zip(fig.series, colors)
+        (hovers(fig, s) && s.kind !== :bar) || continue
+        points = String[]
+        for (i, (θ, r)) in enumerate(zip(s.x, s.y))
+            X, Y = pr(r, θ)
+            hypot(X - cx, Y - cy) <= R + 0.5 || continue
+            angle = hover_text(mod(rad2deg(θ), 360), (0.0, 1000.0), :identity, nothing) * "°"
+            push!(points, hover_point(s, i, X, Y, angle, hover_text(r, (0.0, rlim), :identity, nothing)))
+        end
+        push!(layer, hover_series(s, c, points))
+    end
+    draw_hover(io, layer, W, H)
     return nothing
 end
