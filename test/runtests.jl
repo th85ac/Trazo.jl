@@ -260,6 +260,36 @@ end
     # Functions and vectors of vectors
     @test length(plot(sin, 0:0.1:1).series[1].x) == 11
     @test length(plot([sin, cos], 0, 1).series) == 2
+
+    # Functions without an interval: the current x range
+    xr(fig) = extrema(last(fig.series).x)
+    fig = plot(sin, 0, π)
+    @test plot!(cos) === fig
+    @test xr(fig) == (0.0, Float64(π)) && fig.series[2].y ≈ cos.(fig.series[2].x)
+    @test xr(plot!(fig, tan; n = 50)) == (0.0, Float64(π))         # does not grow with each call
+    @test length(last(fig.series).x) == 50
+    plot!([sin, cos]); scatter!(cos)
+    @test length(fig.series) == 6 && xr(fig) == (0.0, Float64(π))
+    @test xr(plot!(fig, cos; xlims = (0, 10))) == (0.0, 10.0)
+    @test xr(plot!(plot(; xlims = (1, 2)), cos)) == (1.0, 2.0)
+    @test xr(plot(sin)) == (-5.0, 5.0)
+    @test xr(plot(sqrt)) == (0.0, 5.0)                             # not defined below 0
+    @test xr(plot(sin; xlim = (0, 2))) == (0.0, 2.0)
+    fig = plot(1:100, 1:100; xscale = :log10)
+    @test all(isapprox.(xr(plot!(fig, sqrt)), (1, 100)))
+    @test last(fig.series).x[100] < 11                             # evenly spaced on the log axis
+    fig = plot(2:4, 1:3)
+    @test xr(plot!(twinx(fig), cos)) == (2.0, 4.0)
+
+    # Points outside the domain of a function are gaps
+    fig = plot(sin, -1, 1)
+    plot!(fig, sqrt)
+    y = last(fig.series).y
+    @test xr(fig) == (-1.0, 1.0) && count(isnan, y) == 100 && y[end] == 1.0
+    @test count("<polyline", svgstring(fig)) == 2
+    @test count(isnan, plot([sqrt, sin], -1, 1).series[2].y) == 0
+    @test_throws DomainError plot(sqrt, -2, -1)                    # undefined everywhere
+    @test_throws ErrorException plot(x -> error("bug"), 0, 1)      # other errors are not hidden
     fig = plot([[1, 2, 3], [4, 5]]; label = ["a", "b"])
     @test length(fig.series) == 2 && fig.series[2].x == [1.0, 2.0] && fig.series[2].label == "b"
 

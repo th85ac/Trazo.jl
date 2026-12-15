@@ -401,10 +401,56 @@ end
 
 # y given as a function (or vector of functions) of x; plot(f, xs) is also accepted
 evalfun(y, x) = y
-evalfun(f::Function, x) = f.(x)
-evalfun(fs::AbstractVector{<:Function}, x) = [f.(x) for f in fs]
+evalfun(fs::AbstractVector{<:Function}, x) = [evalfun(f, x) for f in fs]
+# Points outside the domain of f (sqrt(-1), log(-1), ...) become gaps; a function that is
+# undefined at every point still throws its DomainError
+function evalfun(f::Function, x)
+    undefined = 0
+    y = map(x) do a
+        try
+            f(a)
+        catch err
+            err isa DomainError || rethrow()
+            undefined += 1
+            NaN
+        end
+    end
+    return undefined > 0 && undefined == length(x) ? f.(x) : y
+end
 isfun(v) = v isa Function || v isa AbstractVector{<:Function}
 fxy(x, y) = isfun(x) && !isfun(y) ? (y, evalfun(x, y)) : (x, evalfun(y, x))
+
+# First of the candidate end points where f (or every function in f) can be evaluated
+function first_valid(f, candidates)
+    for x in candidates
+        try
+            f isa Function ? f(x) : foreach(g -> g(x), f)
+            return x
+        catch
+        end
+    end
+    error("Trazo: cannot choose an interval for this function; give one, as in plot(f, a, b)")
+end
+
+# n x values for a function given without an interval: the x limits if they are set, else the
+# x range of the data already in the figure, else -5 to 5 (as in Plots), reduced if f is not
+# defined there. Spaced evenly along the axis, so logarithmically on a log axis.
+function default_xs(fig::Figure, f, n::Integer)
+    owner = fig.parent === nothing ? fig : fig.parent       # a twin shares the x axis
+    tx, inv = tfun(owner.xscale), owner.xscale === :log10 ? exp10 : identity
+    figs = [g for g in (owner, owner.twin) if g !== nothing && !isempty(g.series)]
+    if owner.xlims !== nothing
+        lo, hi = tx.(minmax(owner.xlims...))
+    elseif !isempty(figs)
+        foreach(g -> g.xscale = owner.xscale, figs)
+        ranges = [data_limits(g)[1] for g in figs]
+        lo, hi = minimum(first, ranges), maximum(last, ranges)
+    else
+        lo = tx(first_valid(f, inv.((-5.0, -1.0, 0.0, 0.01))))
+        hi = tx(first_valid(f, inv.(filter(>(lo), (5.0, 1.0, 0.99, 0.0, -0.01)))))
+    end
+    return inv.(range(lo, hi; length = n))
+end
 
 # Generate plot/scatter/bar and their in-place variants with identical signatures
 for (fn, kind) in ((:plot, :line), (:scatter, :scatter), (:bar, :bar))
@@ -427,6 +473,17 @@ for (fn, kind) in ((:plot, :line), (:scatter, :scatter), (:bar, :bar))
         $fn!(y::AbstractVecOrMat; kw...) = $fn!(current(), y; kw...)
         $fn!(f::Union{Function,AbstractVector{<:Function}}, a::Real, b::Real; kw...) =
             $fn!(current(), f, a, b; kw...)
+    end
+    # Functions without an interval: over the current x range (see default_xs)
+    for F in (:Function, :(AbstractVector{<:Function}))
+        @eval begin
+            function $fn!(fig::Figure, f::$F; n::Integer = 200, kw...)
+                apply_figure_kw!(fig; kw...)         # xlims and xscale decide the x values
+                return $fn!(fig, default_xs(fig, f, n), f; kw...)
+            end
+            $fn!(f::$F; kw...) = $fn!(current(), f; kw...)
+            $fn(f::$F; kw...) = $fn!(Figure(), f; kw...)
+        end
     end
 end
 
