@@ -418,6 +418,9 @@ for (fn, kind) in ((:plot, :line), (:scatter, :scatter), (:bar, :bar))
 
         $fn!(fig::Figure, x, y; kw...) = addseries!(fig, $k, fxy(x, y)...; kw...)
         $fn!(fig::Figure, y::AbstractVecOrMat; kw...) = addseries!(fig, $k, nothing, y; kw...)
+        # Vector of points (x, y)
+        $fn!(fig::Figure, pts::AbstractVector{<:Tuple{Any,Any}}; kw...) =
+            $fn!(fig, first.(pts), last.(pts); kw...)
         # Functions over an interval: f or a vector of functions
         $fn!(fig::Figure, f::Union{Function,AbstractVector{<:Function}}, a::Real, b::Real;
              n::Integer = 200, kw...) =
@@ -516,8 +519,11 @@ vline!(x; kw...) = vline!(current(), x; kw...)
 """
     annotate!(fig, x, y, text; fontsize, color = "#222222", halign = :center)
     annotate!(x, y, text; kw...)
+    annotate!([(x1, y1, text1), (x2, y2, text2), ...]; kw...)
+    annotate!(xs, ys, texts; kw...)
 
 Write `text` at the data coordinates `(x, y)`. `halign` is `:left`, `:center` or `:right`.
+Several texts can be given as a vector of `(x, y, text)` tuples or as three vectors.
 """
 function annotate!(fig::Figure, x::Real, y::Real, text; fontsize::Real = fig.fontsize,
                    color = "#222222", halign::Symbol = :center)
@@ -712,13 +718,18 @@ for (fn, kind) in ((:plot, :line), (:scatter, :scatter))
             addcurve3!(fig, $k, x, y, z; kw...)
         $fn!(x::AbstractVector, y::AbstractVector, z::AbstractVector; kw...) =
             addcurve3!(current(), $k, x, y, z; kw...)
+        # Vector of points (x, y, z)
+        $fn!(fig::Figure, pts::AbstractVector{<:Tuple{Any,Any,Any}}; kw...) =
+            $fn!(fig, getindex.(pts, 1), getindex.(pts, 2), getindex.(pts, 3); kw...)
     end
 end
 
 # Plots names for 3D lines and points
 plot3d(x, y, z; kw...) = plot(x, y, z; kw...)
+plot3d(pts::AbstractVector{<:Tuple{Any,Any,Any}}; kw...) = plot(pts; kw...)
 plot3d!(args...; kw...) = plot!(args...; kw...)
 scatter3d(x, y, z; kw...) = scatter(x, y, z; kw...)
+scatter3d(pts::AbstractVector{<:Tuple{Any,Any,Any}}; kw...) = scatter(pts; kw...)
 scatter3d!(args...; kw...) = scatter!(args...; kw...)
 
 for (fn, kind) in ((:surface, :surface), (:wireframe, :wireframe))
@@ -757,9 +768,11 @@ Like `surface`, but draws only the grid lines (no hidden-line removal).
     plot(x, y; kw...)
     plot(f, a, b; n = 200, kw...)
     plot(x, y, z; kw...)
+    plot(points; kw...)
 
 Create a new figure with a line series. `y` may be a matrix (one series per column).
 With three vectors `x, y, z` the figure is 3D (see `surface` for the 3D keywords).
+`points` is a vector of tuples, `(x, y)` for a 2D figure or `(x, y, z)` for a 3D one.
 
 Series keywords: `label`, `color`/`c`, `lw`/`linewidth`, `ls`/`linestyle`
 (`:solid`, `:dash`, `:dot`, `:dashdot`, `:none`), `marker`/`m`

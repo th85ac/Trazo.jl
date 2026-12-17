@@ -73,7 +73,7 @@ Functions return a `Figure`. The `!` variants and `savefig` take the figure as f
 | `title!`, `xlabel!`, `ylabel!`, `xlims!`, `ylims!`, `xticks!`, `yticks!` | Attribute setters |
 | `savefig`, `svgstring`, `current` | Write SVG, get it as a `String`, current figure |
 
-Call forms: `plot(y)`, `plot(x, y)`, `plot(x, Y)` with a matrix (one series per column), `plot(x, [y1, y2])`, `plot(f, a, b)`, `plot(f, xs)`, `plot([f, g], a, b)`.
+Call forms: `plot(y)`, `plot(x, y)`, `plot(x, Y)` with a matrix (one series per column), `plot(x, [y1, y2])`, `plot(f, a, b)`, `plot(f, xs)`, `plot([f, g], a, b)`, and `plot(points)` with a vector of `(x, y)` or `(x, y, z)` tuples.
 
 ## Attributes
 

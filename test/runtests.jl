@@ -289,6 +289,27 @@ end
     annotate!(fig, (3, 3, "c"))
     @test length(fig.annotations) == 3
 
+    # Vectors of points: (x, y) tuples in 2D, (x, y, z) tuples in 3D
+    pts = [(1, 2.0), (2, 4.5), (3, 1.0)]
+    for (fn, fn!, kind) in ((plot, plot!, :line), (scatter, scatter!, :scatter), (bar, bar!, :bar))
+        fig = fn(pts; label = "a")
+        fn!(pts)
+        fn!(fig, pts)
+        @test length(fig.series) == 3
+        @test all(s -> s.kind === kind && s.x == [1, 2, 3] && s.y == [2, 4.5, 1], fig.series)
+        @test fig.series[1].label == "a"
+    end
+    pts3 = [(1, 2.0, 5), (2, 4.5, 6), (3, 1.0, 7)]
+    for (fn, fn!) in ((plot, plot!), (scatter, scatter!), (plot3d, plot3d!), (scatter3d, scatter3d!))
+        fig = fn(pts3)
+        fn!(pts3)
+        fn!(fig, pts3)
+        @test length(fig.series) == 3
+        @test all(s -> s.x == [1, 2, 3] && s.y == [2, 4.5, 1] && s.z == [5, 6, 7], fig.series)
+        @test startswith(svgstring(fig), "<svg")
+    end
+    @test isempty(detect_ambiguities(Trazo))
+
     # Colormap names, layout as a number of panels, 3D names, unknown keywords
     @test heatmap(rand(3, 3); c = :viridis).series[1].color == ""
     g = plot(plot(1:2, [1, 2]), plot(1:2, [1, 2]), plot(1:2, [1, 2]); layout = 3)
